@@ -218,16 +218,44 @@ export class ScraperService {
         }
 
         const url = extractScrapedUrl(item, platform);
+        
+        let scrapedAuthorUrl: string | undefined = undefined;
+        let scrapedAuthorName: string | undefined = undefined;
+        if (platform === 'linkedin') {
+            const authorObj = typeof item.author === 'object' && item.author !== null ? item.author : {};
+            const rawName = authorObj.name || (typeof item.author === 'string' ? item.author : undefined);
+            scrapedAuthorName = typeof rawName === 'object' && rawName !== null ? (rawName.name || 'Unknown') : (rawName || 'Unknown');
+            scrapedAuthorUrl = authorObj.linkedinUrl || item.authorUrl;
+        } else if (platform === 'twitter') {
+            const rawAuthor = item.author;
+            scrapedAuthorName = typeof rawAuthor === 'object' && rawAuthor !== null
+                ? (rawAuthor.name || rawAuthor.handle || '')
+                : (typeof rawAuthor === 'string' ? rawAuthor : '');
+            scrapedAuthorUrl = typeof rawAuthor === 'object' && rawAuthor !== null
+                ? (rawAuthor.url || (rawAuthor.handle ? `https://x.com/${rawAuthor.handle.replace(/^@/, '')}` : undefined))
+                : undefined;
+        } else if (platform === 'reddit') {
+            scrapedAuthorName = item.author || 'Reddit User';
+            scrapedAuthorUrl = item.author && item.author !== '[deleted]' ? `https://www.reddit.com/user/${item.author}` : undefined;
+        }
+
+        const emailInContent = extractEmailFromText(content);
+        const phoneInContent = extractPhoneFromText(content);
+
         const existingPost = await findExistingLeadPost({
             post_id,
             platform,
             url,
+            authorUrl: scrapedAuthorUrl,
+            authorName: scrapedAuthorName,
             content,
+            email: emailInContent,
+            phone: phoneInContent,
         });
-        if (existingPost) return false;
-
-        const emailInContent = extractEmailFromText(content);
-        const phoneInContent = extractPhoneFromText(content);
+        if (existingPost) {
+            console.log(`⏭️ [ScraperService] Skip ${platform}/${post_id}: duplicate of existing lead ${existingPost.id || existingPost.post_id}`);
+            return false;
+        }
 
         const raw_result = {
             ...(item || {}),

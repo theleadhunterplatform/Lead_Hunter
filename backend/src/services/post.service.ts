@@ -19,6 +19,8 @@ import { isManuallyLabeled } from '../utils/training-label.utils';
 import { isAutoEnrichmentEnabled } from '../utils/automation-settings.utils';
 import {
     leadHasContactDetails,
+    extractEmailFromText,
+    extractPhoneFromText,
 } from '../utils/lead-enrichment.utils';
 import { assertCanClaimLead } from './plan.service';
 import { queueLeadDropNotification } from './whatsapp.service';
@@ -1017,13 +1019,24 @@ export const createManualPost = async (data: {
 }) => {
     const platform = data.platform || 'manual';
 
+    const detectedEmail = data.email || extractEmailFromText(data.content);
+    const detectedPhone = data.phone || extractPhoneFromText(data.content);
+    const authorUrl = data.authorUrl;
+
     const existing = await findExistingLeadPost({
         platform,
         crossPlatform: true,
         content: data.content,
+        url: authorUrl,
+        authorUrl,
+        authorName: data.authorName,
+        email: detectedEmail,
+        phone: detectedPhone,
     });
     if (existing) {
-        const error = new Error(`Duplicate requirement detected. An identical lead already exists on ${existing.platform || 'platform'}.`);
+        const existingDate = existing.created_at ? new Date(existing.created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : 'earlier';
+        const existingTitle = existing.title || (existing.author as any)?.name || 'Previous Lead';
+        const error = new Error(`Duplicate lead detected! An identical or matching requirement already exists: "${existingTitle}" from ${existingDate} (${existing.platform || 'platform'}).`);
         (error as any).statusCode = 409;
         (error as any).existingId = (existing as any)._id?.toString() || (existing as any).id;
         throw error;

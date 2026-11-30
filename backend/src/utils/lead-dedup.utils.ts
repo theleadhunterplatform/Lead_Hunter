@@ -22,6 +22,20 @@ export function extractRedditPostId(str?: string | null): string | null {
     return null;
 }
 
+export function extractProfileSlug(url?: string | null): string | null {
+    if (!url) return null;
+    const clean = url.trim().replace(/[?#].*$/, '').replace(/\/+$/, '');
+    const liMatch = clean.match(/linkedin\.com\/(?:in|company)\/([a-zA-Z0-9_\-%]+)/i);
+    if (liMatch) return liMatch[1].toLowerCase();
+    const twMatch = clean.match(/(?:twitter|x)\.com\/([a-zA-Z0-9_]+)/i);
+    if (twMatch && !['home', 'explore', 'search', 'notifications', 'messages', 'i'].includes(twMatch[1].toLowerCase())) {
+        return twMatch[1].toLowerCase();
+    }
+    const rdMatch = clean.match(/reddit\.com\/user\/([a-zA-Z0-9_\-]+)/i);
+    if (rdMatch) return rdMatch[1].toLowerCase();
+    return null;
+}
+
 export function getLeadDedupKey(lead: {
     platform: string;
     post_id: string;
@@ -61,41 +75,91 @@ export async function findExistingLeadPost(options: {
     platform?: string;
     crossPlatform?: boolean;
     url?: string | null;
+    authorUrl?: string | null;
+    authorName?: string | null;
     content?: string | null;
     email?: string | null;
     phone?: string | null;
 }) {
-    const { post_id, platform, crossPlatform, url, content, email, phone } = options;
+    const { post_id, platform, crossPlatform, url, authorUrl, authorName, content, email, phone } = options;
     const base: Record<string, any> = { is_deleted: false };
     if (platform && !crossPlatform && platform !== 'manual') {
         base.platform = platform;
     }
 
+    // 1. Exact post_id match
     if (post_id) {
         const byId = await LeadPost.findOne({ ...base, post_id });
         if (byId) return byId;
     }
 
+    // 2. Direct Email Match (checks top-level email, content, and contact_info JSON)
     if (email && email.trim()) {
         const normalizedEmail = email.trim().toLowerCase();
         const byEmail = await prisma.leadPost.findFirst({
-            where: { is_deleted: false, email: normalizedEmail },
+            where: {
+                is_deleted: false,
+                OR: [
+                    { email: normalizedEmail },
+                    { content: { contains: normalizedEmail, mode: 'insensitive' } },
+                    { contact_info: { path: ['email'], equals: normalizedEmail } },
+                ],
+            },
         });
         if (byEmail) return byEmail;
     }
 
+    // 3. Direct Phone Match (checks content and contact_info JSON)
     if (phone && phone.trim()) {
-        const cleanPhone = phone.trim();
-        const byPhone = await prisma.leadPost.findFirst({
-            where: {
-                is_deleted: false,
-                content: { contains: cleanPhone },
-            },
-        });
-        if (byPhone) return byPhone;
+        const digitsOnly = phone.replace(/\D/g, '');
+        const cleanPhone = digitsOnly.length >= 10 ? digitsOnly.slice(-10) : phone.trim();
+        if (cleanPhone.length >= 7) {
+            const byPhone = await prisma.leadPost.findFirst({
+                where: {
+                    is_deleted: false,
+                    OR: [
+                        { content: { contains: cleanPhone } },
+                        { contact_info: { path: ['phone'], string_contains: cleanPhone } },
+                    ],
+                },
+            });
+            if (byPhone) return byPhone;
+        }
     }
 
-    // Platform-specific universal identifier matching (Cross-Tool Deduplication)
+    // 4. Author Profile & Name Match (Lifetime memory across past months)
+    const effectiveAuthorUrl = authorUrl || (url && !url.startsWith('manual://') && (url.includes('/in/') || url.includes('/user/') || url.includes('twitter.com/')) ? url : null);
+    const profileSlug = extractProfileSlug(effectiveAuthorUrl);
+    if (profileSlug && profileSlug.length >= 3) {
+        const byAuthor = await prisma.leadPost.findFirst({
+            where: {
+                is_deleted: false,
+                OR: [
+                    { url: { contains: profileSlug, mode: 'insensitive' } },
+                    { author: { path: ['url'], string_contains: profileSlug } },
+                    { contact_info: { path: ['linkedin_public_id'], equals: profileSlug } },
+                ],
+            },
+        });
+        if (byAuthor) return byAuthor;
+    }
+
+    if (authorName && authorName.trim() && !['manual entry', 'unknown', 'prospect', 'reddit user'].includes(authorName.trim().toLowerCase())) {
+        const cleanName = authorName.trim();
+        const byAuthorName = await prisma.leadPost.findFirst({
+            where: {
+                is_deleted: false,
+                author: { path: ['name'], equals: cleanName },
+            },
+        });
+        if (byAuthorName && content && byAuthorName.content) {
+            const normA = content.replace(/[^\w\s]/g, '').replace(/\s+/g, ' ').slice(0, 45).toLowerCase().trim();
+            const normB = byAuthorName.content.replace(/[^\w\s]/g, '').replace(/\s+/g, ' ').toLowerCase();
+            if (normA.length >= 20 && normB.includes(normA)) return byAuthorName;
+        }
+    }
+
+    // 5. Platform-specific universal identifier matching (Cross-Tool Deduplication)
     // Ensures if Tool A (e.g. Apify) scraped Post A, Tool B (e.g. Scrapingdog/Crawlbase) cannot duplicate it
     if (platform === 'linkedin') {
         const activityId = extractLinkedInActivityId(url) || extractLinkedInActivityId(post_id);
@@ -152,29 +216,48 @@ export async function findExistingLeadPost(options: {
         if (byPlatformId) return byPlatformId;
     }
 
+    // 6. Normalized Post URL Matching
     const normalizedUrl = url?.trim();
     if (normalizedUrl && normalizedUrl !== '#' && !normalizedUrl.startsWith('manual://')) {
+        const cleanUrl = normalizedUrl.split('?')[0].toLowerCase();
         const byUrl = await prisma.leadPost.findFirst({
-            where: { ...base, url: normalizedUrl },
+            where: {
+                ...base,
+                OR: [
+                    { url: normalizedUrl },
+                    { url: { startsWith: cleanUrl, mode: 'insensitive' } },
+                ],
+            },
         });
         if (byUrl) return byUrl;
     }
 
+    // 7. Content Fingerprinting & Whitespace Normalization
     const trimmedContent = content?.trim();
-    if (trimmedContent && trimmedContent.length >= 40) {
-        const byContent = await prisma.leadPost.findFirst({
-            where: { ...base, content: trimmedContent },
-        });
-        if (byContent) return byContent;
+    if (trimmedContent && trimmedContent.length >= 35) {
+        // Strip URLs, punctuation, and multiple spaces to match reposts with slightly altered intro/links
+        const normalizedContent = trimmedContent
+            .replace(/https?:\/\/\S+/gi, '')
+            .replace(/[^\w\s]/g, '')
+            .replace(/\s+/g, ' ')
+            .trim()
+            .toLowerCase();
 
-        // Substring / prefix match for first 80 clean characters (avoids duplicate scrape if whitespace changes)
-        const cleanPrefix = trimmedContent.replace(/\s+/g, ' ').slice(0, 80);
-        if (cleanPrefix.length >= 40) {
+        const cleanPrefix = normalizedContent.slice(0, 75);
+        if (cleanPrefix.length >= 30) {
             const byPrefix = await prisma.leadPost.findFirst({
-                where: { ...base, content: { contains: cleanPrefix } },
+                where: {
+                    ...base,
+                    content: { contains: cleanPrefix, mode: 'insensitive' },
+                },
             });
             if (byPrefix) return byPrefix;
         }
+
+        const byExact = await prisma.leadPost.findFirst({
+            where: { ...base, content: trimmedContent },
+        });
+        if (byExact) return byExact;
     }
 
     return null;
