@@ -60,6 +60,37 @@ function applyListTabFilter(filter: any, status?: string) {
     filter.status = status;
 }
 
+function buildWordSearchOr(word: string) {
+    return [
+        { 'author.name': { $regex: word, $options: 'i' } },
+        { 'author.handle': { $regex: word, $options: 'i' } },
+        { 'contact_info.name': { $regex: word, $options: 'i' } },
+        { 'contact_info.company_name': { $regex: word, $options: 'i' } },
+        { 'contact_info.email': { $regex: word, $options: 'i' } },
+        { 'contact_info.phone': { $regex: word, $options: 'i' } },
+        { content: { $regex: word, $options: 'i' } },
+        { title: { $regex: word, $options: 'i' } },
+        { email: { $regex: word, $options: 'i' } },
+        { url: { $regex: word, $options: 'i' } },
+        { keyword: { $regex: word, $options: 'i' } },
+        { niche: { $regex: word, $options: 'i' } },
+    ];
+}
+
+function applySearchFilter(filter: any, rawSearch?: string) {
+    if (!rawSearch) return;
+    const normalized = rawSearch.trim().replace(/\s+/g, ' ');
+    if (!normalized) return;
+
+    const words = normalized.split(' ').filter(Boolean).slice(0, 4);
+    if (words.length <= 1) {
+        filter.$or = buildWordSearchOr(normalized);
+        return;
+    }
+
+    filter.$and = words.map((word) => ({ $or: buildWordSearchOr(word) }));
+}
+
 export function buildLeadListFilter(query: {
     status?: string;
     search?: string;
@@ -80,18 +111,7 @@ export function buildLeadListFilter(query: {
         }
     }
 
-    if (query.search) {
-        const s = query.search.trim();
-        filter.$or = [
-            { 'author.name': { $regex: s, $options: 'i' } },
-            { 'author.handle': { $regex: s, $options: 'i' } },
-            { content: { $regex: s, $options: 'i' } },
-            { title: { $regex: s, $options: 'i' } },
-            { email: { $regex: s, $options: 'i' } },
-            { url: { $regex: s, $options: 'i' } },
-            { keyword: { $regex: s, $options: 'i' } },
-        ];
-    }
+    applySearchFilter(filter, query.search);
 
     return filter;
 }
@@ -714,19 +734,8 @@ export const getAllPosts = async (currentUser: any, query: {
         }
     }
 
-    // Search logic (author name, handle, content, title, email, url, or keyword)
-    if (query.search) {
-        const s = query.search.trim();
-        filter.$or = [
-            { 'author.name': { $regex: s, $options: 'i' } },
-            { 'author.handle': { $regex: s, $options: 'i' } },
-            { content: { $regex: s, $options: 'i' } },
-            { title: { $regex: s, $options: 'i' } },
-            { email: { $regex: s, $options: 'i' } },
-            { url: { $regex: s, $options: 'i' } },
-            { keyword: { $regex: s, $options: 'i' } },
-        ];
-    }
+    // Search logic (case-insensitive across author name/handle, contact_info, content, title, email, url, keyword, niche)
+    applySearchFilter(filter, query.search);
 
     const sort: Record<string, number> = !isInternal
         ? { claimed_count: 1, reviewed_at: -1, updated_at: -1, created_at: -1 }

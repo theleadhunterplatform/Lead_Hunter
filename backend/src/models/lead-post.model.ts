@@ -25,12 +25,26 @@ function mapSearchOrClause(clause: any) {
     if (clause.keyword?.$regex) {
         part.keyword = { contains: clause.keyword.$regex, mode: 'insensitive' };
     }
+    if (clause.niche?.$regex) {
+        part.niche = { contains: clause.niche.$regex, mode: 'insensitive' };
+    }
     if (clause['author.name']?.$regex) {
-        // author is a JSON field — search within the JSON using string cast
-        part.author = { path: ['name'], string_contains: clause['author.name'].$regex };
+        part.author = { path: ['name'], string_contains: clause['author.name'].$regex, mode: 'insensitive' };
     }
     if (clause['author.handle']?.$regex) {
-        part.author = { path: ['handle'], string_contains: clause['author.handle'].$regex };
+        part.author = { path: ['handle'], string_contains: clause['author.handle'].$regex, mode: 'insensitive' };
+    }
+    if (clause['contact_info.name']?.$regex) {
+        part.contact_info = { path: ['name'], string_contains: clause['contact_info.name'].$regex, mode: 'insensitive' };
+    }
+    if (clause['contact_info.company_name']?.$regex) {
+        part.contact_info = { path: ['company_name'], string_contains: clause['contact_info.company_name'].$regex, mode: 'insensitive' };
+    }
+    if (clause['contact_info.email']?.$regex) {
+        part.contact_info = { path: ['email'], string_contains: clause['contact_info.email'].$regex, mode: 'insensitive' };
+    }
+    if (clause['contact_info.phone']?.$regex) {
+        part.contact_info = { path: ['phone'], string_contains: clause['contact_info.phone'].$regex, mode: 'insensitive' };
     }
     return Object.keys(part).length ? part : clause;
 }
@@ -41,7 +55,7 @@ const CONTACT_DETAILS_CLAUSE = {
 };
 
 const buildWhere = (filter: any = {}) => {
-    const { $or, has_contact, ...rest } = filter;
+    const { $or, $and, has_contact, ...rest } = filter;
     const where: any = {};
 
     if (rest._id?.$in) {
@@ -74,6 +88,11 @@ const buildWhere = (filter: any = {}) => {
     if (has_contact) andClauses.push(CONTACT_DETAILS_CLAUSE);
     if ($or) {
         andClauses.push({ OR: $or.map(mapSearchOrClause) });
+    }
+    if (Array.isArray($and)) {
+        for (const sub of $and) {
+            andClauses.push(buildWhere(sub));
+        }
     }
 
     if (andClauses.length === 0) return {};
