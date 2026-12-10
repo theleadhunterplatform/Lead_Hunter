@@ -462,8 +462,12 @@ async function tryDualFindCandidates(lead: any, candidates: EmailCandidate[]) {
 export async function applyManualLeadContact(
     leadId: string,
     input: {
-        email?: string;
-        phone?: string;
+        email?: string | null;
+        phone?: string | null;
+        clear_email?: boolean;
+        clear_phone?: boolean;
+        remove_email?: string;
+        remove_phone?: string;
         profile_url?: string;
         profileUrl?: string;
         authorUrl?: string;
@@ -472,8 +476,14 @@ export async function applyManualLeadContact(
         creditCost?: number | null;
     }
 ) {
-    const email = input.email?.trim().toLowerCase() || '';
-    const phone = input.phone?.trim() || '';
+    const hasEmailField = 'email' in input;
+    const hasPhoneField = 'phone' in input;
+    const email = typeof input.email === 'string' ? input.email.trim().toLowerCase() : '';
+    const phone = typeof input.phone === 'string' ? input.phone.trim() : '';
+    const clearEmail = input.clear_email === true || (hasEmailField && !email);
+    const clearPhone = input.clear_phone === true || (hasPhoneField && !phone);
+    const removeEmail = typeof input.remove_email === 'string' ? input.remove_email.trim().toLowerCase() : '';
+    const removePhone = typeof input.remove_phone === 'string' ? input.remove_phone.trim() : '';
     let profileUrl = (input.profile_url || input.profileUrl || input.authorUrl)?.trim() || '';
     const note = input.note?.trim();
 
@@ -481,7 +491,9 @@ export async function applyManualLeadContact(
         profileUrl = `https://${profileUrl}`;
     }
 
-    if (!email && !phone && !profileUrl) {
+    const isMutationAction = clearEmail || clearPhone || Boolean(removeEmail) || Boolean(removePhone);
+
+    if (!email && !phone && !profileUrl && !isMutationAction) {
         throw new ErrorResponse('Provide at least an email, phone number, or profile link.', 400);
     }
 
@@ -499,8 +511,40 @@ export async function applyManualLeadContact(
     }
 
     const findNote = note || 'Manually entered by admin (no API lookup).';
+    const nextContactInfo: Record<string, any> = { ...(lead.contact_info || {}) };
 
-    if (email) {
+    if (removeEmail) {
+        const remaining = Array.isArray(nextContactInfo.emails)
+            ? nextContactInfo.emails.filter((e: any) => String(e?.email || '').trim().toLowerCase() !== removeEmail)
+            : [];
+        nextContactInfo.emails = remaining;
+        if (remaining.length > 0) {
+            remaining[0] = { ...remaining[0], is_primary: true };
+            lead.email = remaining[0].email;
+            nextContactInfo.email_conflict = remaining.length > 1;
+        } else {
+            lead.email = null;
+            delete nextContactInfo.email;
+            delete nextContactInfo.email_status;
+            delete nextContactInfo.email_source;
+            delete nextContactInfo.email_conflict;
+            delete nextContactInfo.find_note;
+            delete nextContactInfo.verification_note;
+            nextContactInfo.found_by = [];
+            nextContactInfo.verified_by = [];
+        }
+    } else if (clearEmail) {
+        lead.email = null;
+        nextContactInfo.emails = [];
+        delete nextContactInfo.email;
+        delete nextContactInfo.email_status;
+        delete nextContactInfo.email_source;
+        delete nextContactInfo.email_conflict;
+        delete nextContactInfo.find_note;
+        delete nextContactInfo.verification_note;
+        nextContactInfo.found_by = [];
+        nextContactInfo.verified_by = [];
+    } else if (email) {
         const entry: LeadEmailEntry = {
             email,
             found_by: [],
@@ -512,8 +556,7 @@ export async function applyManualLeadContact(
             is_primary: true,
         };
         lead.email = email;
-        lead.contact_info = {
-            ...lead.contact_info,
+        Object.assign(nextContactInfo, {
             emails: [entry],
             email_status: 'unverified',
             email_source: 'manual',
@@ -522,16 +565,35 @@ export async function applyManualLeadContact(
             find_note: findNote,
             verification_note: entry.verification_note,
             email_conflict: false,
-        };
+        });
     }
 
-    if (phone) {
-        const phoneMerge = mergePhoneEntry(lead.contact_info, phone, 'manual');
-        lead.contact_info = {
-            ...lead.contact_info,
-            ...phoneMerge,
-        };
+    if (removePhone) {
+        const normRemove = removePhone.replace(/\D/g, '');
+        const remainingPhones = Array.isArray(nextContactInfo.phone_numbers)
+            ? nextContactInfo.phone_numbers.filter((p: any) => {
+                const raw = String(p?.number || '').trim();
+                const norm = raw.replace(/\D/g, '');
+                return raw !== removePhone && (!normRemove || norm !== normRemove);
+            })
+            : [];
+        nextContactInfo.phone_numbers = remainingPhones;
+        if (remainingPhones.length === 0) {
+            delete nextContactInfo.phone;
+            delete nextContactInfo.phone_source;
+        } else {
+            nextContactInfo.phone = remainingPhones[0].number;
+        }
+    } else if (clearPhone) {
+        nextContactInfo.phone_numbers = [];
+        delete nextContactInfo.phone;
+        delete nextContactInfo.phone_source;
+    } else if (phone) {
+        const phoneMerge = mergePhoneEntry(nextContactInfo, phone, 'manual');
+        Object.assign(nextContactInfo, phoneMerge);
     }
+
+    lead.contact_info = nextContactInfo;
 
     if (profileUrl) {
         const currentAuthor = (typeof lead.author === 'object' && lead.author) ? lead.author : {};
@@ -553,17 +615,25 @@ export async function applyManualLeadContact(
         lead.credit_cost = null;
     }
 
-    lead.enrichment_status = 'partial';
-    lead.enrichment_message = findNote;
+    const hasRemainingEmail = Boolean(lead.email) || (Array.isArray(lead.contact_info?.emails) && lead.contact_info.emails.length > 0);
+    const hasRemainingPhone = Array.isArray(lead.contact_info?.phone_numbers) && lead.contact_info.phone_numbers.length > 0;
+    lead.enrichment_status = (hasRemainingEmail || hasRemainingPhone)
+        ? (lead.contact_info?.email_status === 'verified' ? 'found' : 'partial')
+        : 'not_found';
+    lead.enrichment_message = isMutationAction
+        ? (hasRemainingEmail || hasRemainingPhone ? 'Contact details updated by admin.' : 'Contact details removed by admin.')
+        : findNote;
     lead.enriched_at = new Date();
     await lead.save();
 
-    enqueueLeadTitling(leadId).catch((err) =>
-        console.warn(`[ManualContact] Titling enqueue failed for ${leadId}:`, err?.message || err)
-    );
-    requestLeadIntelligence(leadId).catch((err) =>
-        console.warn(`[ManualContact] Intel enqueue failed for ${leadId}:`, err?.message || err)
-    );
+    if (!isMutationAction) {
+        enqueueLeadTitling(leadId).catch((err) =>
+            console.warn(`[ManualContact] Titling enqueue failed for ${leadId}:`, err?.message || err)
+        );
+        requestLeadIntelligence(leadId).catch((err) =>
+            console.warn(`[ManualContact] Intel enqueue failed for ${leadId}:`, err?.message || err)
+        );
+    }
 
     return lead;
 }

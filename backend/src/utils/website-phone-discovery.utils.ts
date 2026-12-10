@@ -75,12 +75,32 @@ async function fetchPageText(url: string): Promise<string | null> {
     }
 }
 
+function stripHtmlToVisibleText(html: string): string {
+    return html
+        .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+        .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+        .replace(/<noscript[\s\S]*?<\/noscript>/gi, ' ')
+        .replace(/<svg[\s\S]*?<\/svg>/gi, ' ')
+        .replace(/<[^>]+>/g, ' ')
+        .replace(/\s+/g, ' ');
+}
+
+/** Reject obvious non-phone website IDs (e.g. Dutch KvK / company reg numbers like 66849574-1). */
+function isPlausibleWebsitePhone(raw: string): boolean {
+    const trimmed = raw.trim();
+    if (/^\d{6,9}-\d{1,2}$/.test(trimmed)) return false;
+    const digits = trimmed.replace(/\D/g, '');
+    if (digits.length < 8 || digits.length > 15) return false;
+    return true;
+}
+
 function collectPhonesFromHtml(html: string, found: Set<string>) {
     for (const phone of extractAllPhonesFromHtml(html)) {
-        found.add(phone);
+        if (isPlausibleWebsitePhone(phone)) found.add(phone);
     }
-    for (const phone of extractAllPhonesFromText(html)) {
-        found.add(phone);
+    const visibleText = stripHtmlToVisibleText(html);
+    for (const phone of extractAllPhonesFromText(visibleText)) {
+        if (isPlausibleWebsitePhone(phone)) found.add(phone);
     }
 }
 
