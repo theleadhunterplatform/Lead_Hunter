@@ -38,7 +38,7 @@ async function syncMonthlyUsage(keys: any[]) {
 export const getAllApifyKeys = async () => {
     const keys = await prisma.apifyKey.findMany({
         where: { is_deleted: false },
-        orderBy: { created_at: 'desc' },
+        orderBy: [{ is_active: 'desc' }, { created_at: 'desc' }],
     });
 
     const synced = await syncMonthlyUsage(keys);
