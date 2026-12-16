@@ -45,9 +45,8 @@ export async function updateApifyKeyBalance(activeKey: ApifyKeyRecord | null): P
 
         if (typeof usedUsd === 'number') {
             const remainingUsd = Math.max(0, maxUsd - usedUsd);
-            // STRICT RULE: Marked inactive ONLY and ONLY when the token runs out of balance (remaining <= $0.01).
-            // Under NO other conditions should a token be marked inactive.
-            const isExhausted = remainingUsd <= 0.01 || usedUsd >= maxUsd;
+            // STRICT RULE: Mark inactive when remaining balance is <= $0.05 (not enough for a reliable run).
+            const isExhausted = remainingUsd <= 0.05 || usedUsd >= maxUsd;
 
             await prisma.apifyKey.update({
                 where: { id: keyId },
@@ -107,7 +106,7 @@ export async function syncAllApifyKeyBalances(): Promise<{
 
             if (typeof usedUsd === 'number') {
                 const remainingUsd = Math.max(0, maxUsd - usedUsd);
-                const isExhausted = remainingUsd <= 0.01 || usedUsd >= maxUsd;
+                const isExhausted = remainingUsd <= 0.05 || usedUsd >= maxUsd;
 
                 if (!isExhausted && !key.is_active) {
                     // Token has balance now (cycle renewed!) -> auto-reactivate
