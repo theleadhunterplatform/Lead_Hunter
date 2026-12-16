@@ -130,27 +130,30 @@ export async function broadcastTelegramLeadAlert(
 
     const appUrl = (process.env.FRONTEND_URL || 'https://www.theleadhunterclub.com').replace(/\/+$/, '');
 
-    // 1. Check if a community channel/group is configured
+    // 1. Check test allowlist & community channel/group
+    const dripSetting = await prisma.setting.findUnique({ where: { key: 'telegram_drip_settings' } });
+    const dripVal = (dripSetting?.value as Record<string, any>) || {};
+    const testUserIds: string[] = Array.isArray(dripVal.testUserIds)
+        ? dripVal.testUserIds.filter((id: unknown): id is string => typeof id === 'string' && id.trim().length > 0)
+        : [];
+    const isTestMode = testUserIds.length > 0;
+
     const channelSetting = await prisma.setting.findUnique({
         where: { key: 'telegram_community_channel' },
     });
     const channelVal = (channelSetting?.value as Record<string, any>) || {};
-    const channelId = channelVal.channel_id;
+    const channelId = isTestMode
+        ? (typeof dripVal.testChannelId === 'string' && dripVal.testChannelId.trim() ? dripVal.testChannelId.trim() : null)
+        : channelVal.channel_id;
 
-    // 2. Fetch active users with a connected Telegram chat ID
-    const users = await prisma.user.findMany({
-        where: {
-            status: { in: ['active', 'ACTIVE'] },
-            is_active: true,
-            is_deleted: false,
-            telegram_chat_id: { not: null },
-        },
-        select: {
-            id: true,
-            name: true,
-            telegram_chat_id: true,
-        },
-    });
+    // 2. Fetch active users with a connected Telegram chat ID from frontend "User" table
+    const allUsers = await prisma.$queryRawUnsafe<Array<{ id: string; name: string | null; telegram_chat_id: string | null }>>(`
+        SELECT id, name, telegram_chat_id
+        FROM "User"
+        WHERE status IN ('ACTIVE', 'active')
+          AND telegram_chat_id IS NOT NULL
+    `).catch(() => []);
+    const users = isTestMode ? allUsers.filter((u) => testUserIds.includes(u.id)) : allUsers;
 
     if (!channelId && users.length === 0) {
         console.log('[TelegramService] No community channel or connected users found — skipping Telegram lead alert');
