@@ -77,26 +77,48 @@ export const addApifyKey = async (data: { key: string; label?: string }) => {
     }
 
     const existing = await ApifyKey.findOne({ key: trimmedKey });
+    const cleanLabel = label?.trim() || undefined;
+
+    if (cleanLabel) {
+        const dupLabel = await prisma.apifyKey.findFirst({
+            where: {
+                is_deleted: false,
+                label: { equals: cleanLabel, mode: 'insensitive' },
+                ...(existing ? { id: { not: existing.id } } : {}),
+            },
+            select: { id: true, label: true },
+        });
+        if (dupLabel) {
+            throw new ErrorResponse(`Label "${cleanLabel}" is already in use by another Apify token.`, 400);
+        }
+    }
+
     if (existing) {
         if (existing.is_deleted) {
             existing.is_deleted = false;
             existing.deleted_at = null;
             existing.is_active = isValid;
             existing.error_message = isValid ? null : errorMessage;
-            existing.label = label || existing.label;
+            existing.label = cleanLabel || existing.label;
             await existing.save();
             return existing;
         }
         existing.is_active = isValid;
         existing.error_message = isValid ? null : errorMessage;
-        if (label) existing.label = label;
+        if (cleanLabel) existing.label = cleanLabel;
         await existing.save();
         return existing;
     }
 
+    let finalLabel = cleanLabel;
+    if (!finalLabel) {
+        const count = await prisma.apifyKey.count({ where: { is_deleted: false } });
+        finalLabel = `t${count + 1}`;
+    }
+
     return await ApifyKey.create({
         key: trimmedKey,
-        label,
+        label: finalLabel,
         is_active: isValid,
         error_message: isValid ? null : errorMessage,
         comments_limit: config.apify.monthlyCommentLimit,
