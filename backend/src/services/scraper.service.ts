@@ -3,7 +3,7 @@ import Keyword from '../models/keyword.model';
 import config from '../config';
 import { getApifyClient, handleApifyLimitError, recordApifyCommentUsage, updateApifyKeyBalance } from '../utils/apify-client.utils';
 import { enqueueLeadQualification } from '../utils/qualification-queue.utils';
-import { findExistingLeadPost, isDuplicateKeyError } from '../utils/lead-dedup.utils';
+import { findExistingLeadPost, isDuplicateKeyError, dedupLeadPostAfterSave } from '../utils/lead-dedup.utils';
 import { shouldIngestScrapedPost } from '../utils/scraped-post-gate.utils';
 import { splitKeywordPhrases } from '../utils/keyword-phrases.utils';
 import {
@@ -343,6 +343,11 @@ export class ScraperService {
         try {
             const saved = await LeadPost.create(newPostData, { throwOnDuplicate: true });
             if (saved?._id) {
+                const isPostSaveDup = await dedupLeadPostAfterSave(saved._id.toString(), newPostData.content);
+                if (isPostSaveDup) {
+                    console.log(`⏭️ [ScraperService] Post-save dedup removed ${platform} post: ${post_id}`);
+                    return false;
+                }
                 await enqueueLeadQualification(saved._id.toString());
             }
             console.log(`✨ [ScraperService] New ${platform} post saved: ${post_id}`);

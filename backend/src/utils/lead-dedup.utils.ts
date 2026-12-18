@@ -348,3 +348,43 @@ export async function removeDuplicateLeads(): Promise<{
         kept: leads.length - toRemove.length,
     };
 }
+
+/**
+ * Post-save (2nd checkpoint) deduplication: catches same-millisecond race conditions
+ * and cross-platform duplicates right after insert. Soft-deletes the newly saved row
+ * if an older non-deleted lead with the same normalized content already exists.
+ */
+export async function dedupLeadPostAfterSave(
+    savedId: string,
+    content?: string | null
+): Promise<boolean> {
+    const snippet = (content || '').trim().replace(/\s+/g, ' ').slice(0, 80);
+    if (snippet.length < 40) return false;
+
+    const older = await prisma.leadPost.findFirst({
+        where: {
+            id: { not: savedId },
+            is_deleted: false,
+            content: { contains: snippet, mode: 'insensitive' },
+        },
+        orderBy: { created_at: 'asc' },
+        select: { id: true, created_at: true },
+    });
+
+    if (!older) return false;
+
+    const current = await prisma.leadPost.findUnique({
+        where: { id: savedId },
+        select: { created_at: true },
+    });
+
+    if (current && older.created_at <= current.created_at) {
+        await prisma.leadPost.update({
+            where: { id: savedId },
+            data: { is_deleted: true, deleted_at: new Date() },
+        });
+        return true;
+    }
+
+    return false;
+}
