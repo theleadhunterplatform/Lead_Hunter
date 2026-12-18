@@ -8,6 +8,7 @@ import connectDB from './config/db';
 import { initCron } from './cron/leadScraper';
 import { initKeepAliveCron } from './cron/keepAlive';
 import { initTokenResetCron } from './cron/tokenReset';
+import { initTelegramDripsCron } from './cron/telegramDrips';
 import { seedRBAC } from './utils/seed-rbac.utils';
 import authRoutes from './routes/auth.routes';
 import keywordRoutes from './routes/keyword.routes';
@@ -191,6 +192,7 @@ const startServer = async () => {
         await initCron();
         initKeepAliveCron();
         initTokenResetCron();
+        initTelegramDripsCron();
         console.log(`✔ Cron jobs initialized (${config.appEnv === 'production' ? 'Production' : 'Dev-Forced'}).`);
     } else {
         console.log('ℹ Non-production environment: Scheduled cron jobs skipped. Use /api/scrapers to trigger manually.');
