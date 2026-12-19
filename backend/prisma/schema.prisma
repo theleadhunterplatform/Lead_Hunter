@@ -351,3 +351,121 @@ model SourceProfile {
 
   @@map("source_profiles")
 }
+
+// ---------------------------------------------------------------------------
+// Outreach Autopilot (multi-tenant per user)
+// ---------------------------------------------------------------------------
+
+model OutreachConfig {
+  id                  String   @id @default(uuid())
+  userId              String   @unique @map("user_id")
+  enabled             Boolean  @default(false)
+  paused              Boolean  @default(false)
+  mode                String   @default("approval") // "approval" | "auto"
+  nicheLabel          String?  @map("niche_label")
+  includeKeywords     String[] @default([]) @map("include_keywords")
+  excludeKeywords     String[] @default([]) @map("exclude_keywords")
+  dailyEmailCap       Int      @default(25) @map("daily_email_cap")
+  dailyWhatsappCap    Int      @default(15) @map("daily_whatsapp_cap")
+  spacingMinutes      Int      @default(22) @map("spacing_minutes")
+  quietStartHourIst   Int      @default(22) @map("quiet_start_hour_ist")
+  quietEndHourIst     Int      @default(8) @map("quiet_end_hour_ist")
+  styleProfile        String?  @db.Text @map("style_profile")
+  styleUpdatedAt      DateTime? @map("style_updated_at")
+  telegramChatId      String?  @map("telegram_chat_id")
+  senderName          String?  @map("sender_name")
+  senderSignature     String?  @db.Text @map("sender_signature")
+  createdAt           DateTime @default(now()) @map("created_at")
+  updatedAt           DateTime @updatedAt @map("updated_at")
+
+  @@index([enabled, paused])
+  @@map("outreach_configs")
+}
+
+model OutreachConnection {
+  id                    String    @id @default(uuid())
+  userId                String    @unique @map("user_id")
+  provider              String    @default("gmail")
+  email                 String
+  refreshTokenEncrypted String    @db.Text @map("refresh_token_encrypted")
+  accessTokenEncrypted  String?   @db.Text @map("access_token_encrypted")
+  tokenExpiresAt        DateTime? @map("token_expires_at")
+  lastHistoryId         String?   @map("last_history_id")
+  lastPolledAt          DateTime? @map("last_polled_at")
+  status                String    @default("active") // "active" | "revoked" | "error"
+  lastError             String?   @map("last_error")
+  createdAt             DateTime  @default(now()) @map("created_at")
+  updatedAt             DateTime  @updatedAt @map("updated_at")
+
+  @@index([status])
+  @@map("outreach_connections")
+}
+
+model OutreachLead {
+  id              String    @id @default(uuid())
+  userId          String    @map("user_id")
+  leadPostId      String    @map("lead_post_id")
+  channel         String    @default("email") // "email" | "whatsapp" | "both"
+  recipientEmail  String?   @map("recipient_email")
+  recipientPhone  String?   @map("recipient_phone")
+  recipientName   String?   @map("recipient_name")
+  headline        String?
+  projectSummary  String?   @db.Text @map("project_summary")
+  wantsSummary    String?   @db.Text @map("wants_summary")
+  currentStep     Int       @default(0) @map("current_step")
+  status          String    @default("pending_approval") // pending_approval | queued | active | replied | completed | skipped | failed
+  gmailThreadId   String?   @map("gmail_thread_id")
+  lastMessageId   String?   @map("last_message_id")
+  subject         String?
+  nextSendAt      DateTime? @map("next_send_at")
+  lastSentAt      DateTime? @map("last_sent_at")
+  repliedAt       DateTime? @map("replied_at")
+  replySnippet    String?   @db.Text @map("reply_snippet")
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @updatedAt @map("updated_at")
+
+  messages OutreachMessage[]
+
+  @@unique([userId, leadPostId])
+  @@index([userId, status])
+  @@index([status, nextSendAt])
+  @@map("outreach_leads")
+}
+
+model OutreachMessage {
+  id                String    @id @default(uuid())
+  outreachLeadId    String    @map("outreach_lead_id")
+  userId            String    @map("user_id")
+  direction         String    @default("outbound") // "outbound" | "inbound"
+  channel           String    @default("email")    // "email" | "whatsapp"
+  step              Int       @default(0)
+  subject           String?
+  body              String    @db.Text
+  aiOriginalBody    String?   @db.Text @map("ai_original_body")
+  userEdited        Boolean   @default(false) @map("user_edited")
+  status            String    @default("draft")    // draft | approved | sent | failed | skipped | received
+  externalMessageId String?   @map("external_message_id")
+  telegramMessageId String?   @map("telegram_message_id")
+  error             String?
+  sentAt            DateTime? @map("sent_at")
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedAt         DateTime  @updatedAt @map("updated_at")
+
+  outreachLead OutreachLead @relation(fields: [outreachLeadId], references: [id], onDelete: Cascade)
+
+  @@index([outreachLeadId, step])
+  @@index([userId, status, sentAt])
+  @@map("outreach_messages")
+}
+
+model OutreachStyleExample {
+  id         String   @id @default(uuid())
+  userId     String   @map("user_id")
+  step       Int      @default(0)
+  source     String   @default("edit") // "edit" | "approved"
+  body       String   @db.Text
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  @@index([userId, createdAt])
+  @@map("outreach_style_examples")
+}
