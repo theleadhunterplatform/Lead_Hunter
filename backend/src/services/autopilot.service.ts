@@ -429,10 +429,12 @@ export async function processDueAutopilotMessages(): Promise<{ checked: number; 
 }
 
 export async function pollAutopilotReplies(): Promise<{ checked: number; replies: number }> {
+    const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
     const activeLeads = await prisma.outreachLead.findMany({
         where: {
             gmailThreadId: { not: null },
             status: { in: ['active', 'pending_approval', 'queued'] },
+            lastSentAt: { gte: sevenDaysAgo },
         },
         take: 50,
     });
@@ -440,6 +442,9 @@ export async function pollAutopilotReplies(): Promise<{ checked: number; replies
     let replies = 0;
     for (const lead of activeLeads) {
         if (!lead.gmailThreadId) continue;
+        const cfg = await prisma.outreachConfig.findUnique({ where: { userId: lead.userId } });
+        if (!cfg || isInQuietHours(cfg.quietStartHourIst, cfg.quietEndHourIst)) continue;
+
         const conn = await prisma.outreachConnection.findUnique({ where: { userId: lead.userId } });
         if (!conn || conn.status !== 'active') continue;
 
@@ -478,8 +483,7 @@ export async function pollAutopilotReplies(): Promise<{ checked: number; replies
                 },
             });
 
-            const cfg = await prisma.outreachConfig.findUnique({ where: { userId: lead.userId } });
-            if (cfg?.telegramChatId) {
+            if (cfg.telegramChatId) {
                 await sendTelegramAlert(
                     cfg.telegramChatId,
                     `🎉 <b>Reply Received!</b>\n<b>Lead:</b> ${lead.headline || lead.recipientEmail}\n<b>From:</b> ${lead.recipientEmail}\n<b>Step:</b> ${lead.currentStep}\n\n"${check.snippet || ''}"\n\n<i>Follow-ups stopped automatically.</i>`

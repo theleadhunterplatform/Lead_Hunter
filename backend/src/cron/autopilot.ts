@@ -10,7 +10,7 @@ import {
  * Outreach Autopilot background schedules:
  * - Every 10 min: sweep lead_posts for new relevant niche matches and draft Step 0
  * - Every 1 min: send due queued messages respecting quiet hours, daily caps & spacing
- * - Every 2 min: poll active Gmail threads for replies and auto-stop sequences
+ * - Every 10 min: poll active Gmail threads for replies (skips quiet hours & threads > 7 days old)
  * - Daily 11:00 PM IST: send EOD summary report via Telegram
  */
 export const initAutopilotCron = () => {
@@ -36,7 +36,7 @@ export const initAutopilotCron = () => {
         }
     });
 
-    cron.schedule('*/2 * * * *', async () => {
+    cron.schedule('*/10 * * * *', async () => {
         try {
             const res = await pollAutopilotReplies();
             if (res.replies > 0) {
@@ -56,5 +56,5 @@ export const initAutopilotCron = () => {
         }
     }, { timezone: 'Asia/Kolkata' });
 
-    console.log('✔ Outreach Autopilot crons initialized (sweep 10m, send 1m, replies 2m, EOD 23:00 IST)');
+    console.log('✔ Outreach Autopilot crons initialized (sweep 10m, send 1m, replies 10m, EOD 23:00 IST)');
 };
