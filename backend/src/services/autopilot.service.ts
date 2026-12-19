@@ -428,10 +428,11 @@ export async function processDueAutopilotMessages(): Promise<{ checked: number; 
     return { checked: dueLeads.length, sent };
 }
 
-export async function pollAutopilotReplies(): Promise<{ checked: number; replies: number }> {
+export async function pollAutopilotReplies(onlyUserId?: string): Promise<{ checked: number; replies: number }> {
     const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
     const activeLeads = await prisma.outreachLead.findMany({
         where: {
+            ...(onlyUserId ? { userId: onlyUserId } : {}),
             gmailThreadId: { not: null },
             status: { in: ['active', 'pending_approval', 'queued'] },
             lastSentAt: { gte: sevenDaysAgo },
@@ -443,7 +444,7 @@ export async function pollAutopilotReplies(): Promise<{ checked: number; replies
     for (const lead of activeLeads) {
         if (!lead.gmailThreadId) continue;
         const cfg = await prisma.outreachConfig.findUnique({ where: { userId: lead.userId } });
-        if (!cfg || isInQuietHours(cfg.quietStartHourIst, cfg.quietEndHourIst)) continue;
+        if (!cfg || (!onlyUserId && isInQuietHours(cfg.quietStartHourIst, cfg.quietEndHourIst))) continue;
 
         const conn = await prisma.outreachConnection.findUnique({ where: { userId: lead.userId } });
         if (!conn || conn.status !== 'active') continue;

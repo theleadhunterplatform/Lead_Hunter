@@ -52,6 +52,42 @@ router.get('/gmail/callback', async (req: Request, res: Response) => {
     }
 });
 
+// Public Gmail Pub/Sub Push Webhook (zero polling!)
+router.post('/gmail/webhook', async (req: Request, res: Response) => {
+    try {
+        const msgData = req.body?.message?.data;
+        if (typeof msgData === 'string' && msgData.length > 0) {
+            const decoded = JSON.parse(Buffer.from(msgData, 'base64').toString('utf8')) as {
+                emailAddress?: string;
+                historyId?: string | number;
+            };
+            const email = decoded?.emailAddress?.trim().toLowerCase();
+            if (email) {
+                const conn = await prisma.outreachConnection.findFirst({
+                    where: { email: { equals: email, mode: 'insensitive' }, status: 'active' },
+                });
+                if (conn) {
+                    await prisma.outreachConnection.update({
+                        where: { userId: conn.userId },
+                        data: {
+                            lastHistoryId: decoded.historyId != null ? String(decoded.historyId) : conn.lastHistoryId,
+                            lastPolledAt: new Date(),
+                        },
+                    });
+                    // Check replies immediately for this user only
+                    pollAutopilotReplies(conn.userId).catch((err) => {
+                        console.error('❌ [Autopilot] Pub/Sub reply check failed:', err.message);
+                    });
+                }
+            }
+        }
+    } catch (err: any) {
+        console.error('❌ [Autopilot] Gmail webhook parse error:', err.message);
+    }
+    // Always ACK 200 so Pub/Sub does not retry infinitely
+    return res.status(200).json({ ok: true });
+});
+
 // Protected routes (JWT or system proxy token + x-autopilot-user-id)
 router.use(protect);
 

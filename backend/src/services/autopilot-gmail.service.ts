@@ -149,6 +149,11 @@ export async function exchangeGmailCodeAndSave(code: string, userId: string): Pr
         },
     });
 
+    // Register Pub/Sub watch automatically if configured
+    startGmailWatch(userId).catch((err) => {
+        console.warn(`⚠️ [Autopilot] Gmail watch registration skipped for ${userId}:`, err.message);
+    });
+
     return { email };
 }
 
@@ -299,4 +304,50 @@ export async function checkGmailThreadReply(params: {
 
 export async function disconnectGmail(userId: string): Promise<void> {
     await prisma.outreachConnection.deleteMany({ where: { userId } });
+}
+
+export async function startGmailWatch(userId: string): Promise<{ historyId?: string; expiration?: string } | null> {
+    const topicName = process.env.GMAIL_PUBSUB_TOPIC || '';
+    if (!topicName) return null;
+
+    const { accessToken } = await getValidGmailAccessToken(userId);
+    const res = await fetch(`${GMAIL_API_BASE}/watch`, {
+        method: 'POST',
+        headers: {
+            Authorization: `Bearer ${accessToken}`,
+            'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+            topicName,
+            labelIds: ['INBOX'],
+        }),
+    });
+
+    if (!res.ok) {
+        const errText = await res.text();
+        throw new Error(`Gmail watch failed (${res.status}): ${errText.slice(0, 200)}`);
+    }
+
+    const data = (await res.json()) as { historyId?: string; expiration?: string };
+    await prisma.outreachConnection.update({
+        where: { userId },
+        data: { lastHistoryId: data.historyId || undefined, lastError: null },
+    });
+    return data;
+}
+
+export async function renewAllGmailWatches(): Promise<{ renewed: number; failed: number }> {
+    if (!process.env.GMAIL_PUBSUB_TOPIC) return { renewed: 0, failed: 0 };
+    const conns = await prisma.outreachConnection.findMany({ where: { status: 'active' } });
+    let renewed = 0;
+    let failed = 0;
+    for (const c of conns) {
+        try {
+            await startGmailWatch(c.userId);
+            renewed++;
+        } catch {
+            failed++;
+        }
+    }
+    return { renewed, failed };
 }
