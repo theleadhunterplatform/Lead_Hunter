@@ -4,12 +4,12 @@ const FRONTEND_URL = (process.env.FRONTEND_URL || 'https://www.theleadhunterclub
 const CRON_SECRET = process.env.CRON_SECRET || '';
 
 /**
- * Trigger the frontend Telegram drips endpoint every hour on the backend 24/7 server
- * so we are not limited by Vercel Hobby's once-per-day cron cap.
+ * Trigger the frontend subscription-check + Telegram drips endpoint every hour on the
+ * backend 24/7 server so we are not limited by Vercel Hobby's once-per-day cron cap.
  */
 export const initTelegramDripsCron = () => {
     cron.schedule('0 * * * *', async () => {
-        const url = `${FRONTEND_URL}/api/cron/telegram-drips`;
+        const url = `${FRONTEND_URL}/api/cron/subscription-check`;
         try {
             const headers: Record<string, string> = {};
             if (CRON_SECRET) {
@@ -27,5 +27,5 @@ export const initTelegramDripsCron = () => {
         }
     });
 
-    console.log(`✔ Telegram drips cron initialized: hourly (0 * * * *) -> ${FRONTEND_URL}/api/cron/telegram-drips`);
+    console.log(`✔ Telegram drips cron initialized: hourly (0 * * * *) -> ${FRONTEND_URL}/api/cron/subscription-check`);
 };
