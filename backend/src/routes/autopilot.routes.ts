@@ -10,6 +10,7 @@ import {
 } from '../services/autopilot-gmail.service';
 import {
     approveOutreachMessage,
+    enrollLeadForAutopilot,
     getOrCreateAutopilotConfig,
     pollAutopilotReplies,
     processDueAutopilotMessages,
@@ -222,6 +223,29 @@ router.post('/messages/:messageId/approve', async (req: Request, res: Response) 
             editedBody,
             editedSubject,
             sendNow: Boolean(sendNow),
+        });
+        return res.json({ success: true, data: result });
+    } catch (err: any) {
+        return res.status(400).json({ success: false, error: err.message });
+    }
+});
+
+router.post('/enroll', async (req: Request, res: Response) => {
+    try {
+        const userId = resolveUserId(req);
+        if (!userId) return res.status(400).json({ success: false, error: 'Missing userId' });
+        const { leadPostId, recipientEmail, recipientPhone, recipientName, title, content } = req.body || {};
+        if (!leadPostId || typeof leadPostId !== 'string') {
+            return res.status(400).json({ success: false, error: 'leadPostId is required' });
+        }
+        const result = await enrollLeadForAutopilot({
+            userId,
+            leadPostId: leadPostId.trim(),
+            recipientEmail,
+            recipientPhone,
+            recipientName,
+            title,
+            content,
         });
         return res.json({ success: true, data: result });
     } catch (err: any) {
