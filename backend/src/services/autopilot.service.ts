@@ -357,6 +357,7 @@ async function sendSingleOutreachLead(outreachLeadId: string, ignoreQuietHours =
                 },
             });
 
+            const baseSubject = (lead.subject || msg.subject || '').replace(/^(re:\s*)+/i, '').trim();
             await prisma.outreachMessage.create({
                 data: {
                     outreachLeadId: lead.id,
@@ -364,7 +365,7 @@ async function sendSingleOutreachLead(outreachLeadId: string, ignoreQuietHours =
                     direction: 'outbound',
                     channel: 'email',
                     step: nextStep,
-                    subject: `Re: ${lead.subject || msg.subject || ''}`.trim(),
+                    subject: `Re: ${baseSubject}`.trim(),
                     body: nextDraft.body,
                     aiOriginalBody: nextDraft.body,
                     status: autoQueue ? 'approved' : 'draft',
