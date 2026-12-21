@@ -211,12 +211,21 @@ export async function approveOutreachMessage(params: {
         },
     });
 
+    const delayDays = msg.step > 0 ? getNextStepDelayDays(msg.step - 1) : 0;
+    const earliestFromLastSent =
+        msg.step > 0 && msg.outreachLead.lastSentAt
+            ? new Date(msg.outreachLead.lastSentAt.getTime() + delayDays * 24 * 60 * 60 * 1000)
+            : new Date();
+    const scheduledAt = params.sendNow
+        ? new Date()
+        : new Date(Math.max(Date.now(), earliestFromLastSent.getTime()));
+
     await prisma.outreachLead.update({
         where: { id: msg.outreachLeadId },
         data: {
             status: 'queued',
             subject: finalSubject,
-            nextSendAt: params.sendNow ? new Date() : new Date(),
+            nextSendAt: scheduledAt,
         },
     });
 
