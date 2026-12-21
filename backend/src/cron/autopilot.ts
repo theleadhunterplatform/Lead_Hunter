@@ -1,5 +1,6 @@
 import cron from 'node-cron';
 import {
+    draftUpcomingAutopilotMessages,
     pollAutopilotReplies,
     processDueAutopilotMessages,
     runAutopilotSweep,
@@ -20,12 +21,16 @@ export const initAutopilotCron = () => {
 
     cron.schedule('*/10 * * * *', async () => {
         try {
+            const draftRes = await draftUpcomingAutopilotMessages();
+            if (draftRes.drafted > 0) {
+                console.log(`✍️ [Autopilot] Drafted ${draftRes.drafted} follow-up(s) due within 1 hour`);
+            }
             const res = await runAutopilotSweep();
             if (res.leadsAdded > 0) {
                 console.log(`✔ [Autopilot] Sweep added ${res.leadsAdded} lead(s) across ${res.configsChecked} config(s)`);
             }
         } catch (err: any) {
-            console.error('❌ [Autopilot] Sweep failed:', err.message);
+            console.error('❌ [Autopilot] Sweep/draft failed:', err.message);
         }
     });
 

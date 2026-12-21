@@ -339,45 +339,16 @@ async function sendSingleOutreachLead(outreachLeadId: string, ignoreQuietHours =
             const delayDays = getNextStepDelayDays(lead.currentStep);
             const nextSendAt = new Date(Date.now() + delayDays * 24 * 60 * 60 * 1000);
 
-            const post = await prisma.leadPost.findUnique({
-                where: { id: lead.leadPostId },
-                select: { content: true, title: true },
-            });
-            const nextDraft = await draftOutreachMessage({
-                step: nextStep,
-                leadHeadline: lead.headline || post?.title || 'your project',
-                leadContent: post?.content || '',
-                recipientName: lead.recipientName,
-                senderName: cfg.senderName,
-                senderSignature: cfg.senderSignature,
-                styleProfile: cfg.styleProfile,
-            });
-
-            const autoQueue = cfg.mode === 'auto';
+            // Do NOT draft the follow-up immediately — it will be drafted 1 hour prior to nextSendAt.
             await prisma.outreachLead.update({
                 where: { id: lead.id },
                 data: {
-                    status: autoQueue ? 'active' : 'pending_approval',
+                    status: 'active',
                     currentStep: nextStep,
                     gmailThreadId: sent.threadId,
                     lastMessageId: sent.rfcMessageId,
                     lastSentAt: new Date(),
-                    nextSendAt: autoQueue ? nextSendAt : null,
-                },
-            });
-
-            const baseSubject = (lead.subject || msg.subject || '').replace(/^(re:\s*)+/i, '').trim();
-            await prisma.outreachMessage.create({
-                data: {
-                    outreachLeadId: lead.id,
-                    userId: lead.userId,
-                    direction: 'outbound',
-                    channel: 'email',
-                    step: nextStep,
-                    subject: `Re: ${baseSubject}`.trim(),
-                    body: nextDraft.body,
-                    aiOriginalBody: nextDraft.body,
-                    status: autoQueue ? 'approved' : 'draft',
+                    nextSendAt,
                 },
             });
         }
@@ -394,6 +365,94 @@ async function sendSingleOutreachLead(outreachLeadId: string, ignoreQuietHours =
         });
         return { sent: false, reason: 'send_error', error: err.message };
     }
+}
+
+export async function draftUpcomingAutopilotMessages(): Promise<{ checked: number; drafted: number }> {
+    const oneHourAhead = new Date(Date.now() + 60 * 60 * 1000);
+    const upcomingLeads = await prisma.outreachLead.findMany({
+        where: {
+            status: 'active',
+            nextSendAt: { lte: oneHourAhead },
+        },
+        include: {
+            messages: {
+                where: { direction: 'outbound', status: { in: ['draft', 'approved'] } },
+            },
+        },
+        take: 25,
+    });
+
+    let drafted = 0;
+    for (const lead of upcomingLeads) {
+        const alreadyHasCurrent = lead.messages.some((m) => m.step === lead.currentStep);
+        if (alreadyHasCurrent) continue;
+
+        const cfg = await prisma.outreachConfig.findUnique({ where: { userId: lead.userId } });
+        if (!cfg || !cfg.enabled || cfg.paused) continue;
+
+        const post = await prisma.leadPost.findUnique({
+            where: { id: lead.leadPostId },
+            select: { content: true, title: true },
+        }).catch(() => null);
+
+        const nextDraft = await draftOutreachMessage({
+            step: lead.currentStep,
+            leadHeadline: lead.headline || post?.title || 'your project',
+            leadContent: post?.content || '',
+            recipientName: lead.recipientName,
+            senderName: cfg.senderName,
+            senderSignature: cfg.senderSignature,
+            styleProfile: cfg.styleProfile,
+        });
+
+        const baseSubject = (lead.subject || nextDraft.subject || '').replace(/^(re:\s*)+/i, '').trim();
+        const subject = lead.currentStep > 0 ? `Re: ${baseSubject}` : baseSubject;
+        const autoQueue = cfg.mode === 'auto';
+
+        const message = await prisma.outreachMessage.create({
+            data: {
+                outreachLeadId: lead.id,
+                userId: lead.userId,
+                direction: 'outbound',
+                channel: 'email',
+                step: lead.currentStep,
+                subject,
+                body: nextDraft.body,
+                aiOriginalBody: nextDraft.body,
+                status: autoQueue ? 'approved' : 'draft',
+            },
+        });
+
+        if (!autoQueue) {
+            await prisma.outreachLead.update({
+                where: { id: lead.id },
+                data: { status: 'pending_approval' },
+            });
+            if (cfg.telegramChatId) {
+                const tgMsgId = await sendTelegramAlert(
+                    cfg.telegramChatId,
+                    `<b>Follow-up Ready (Step ${lead.currentStep})</b>\n<b>Lead:</b> ${lead.headline || lead.recipientEmail}\n<b>To:</b> ${lead.recipientEmail}\n<b>Subject:</b> ${subject}\n\n${nextDraft.body.slice(0, 700)}`,
+                    {
+                        inline_keyboard: [
+                            [
+                                { text: '✅ Approve', callback_data: `ap_approve:${message.id}` },
+                                { text: '⏭ Skip', callback_data: `ap_skip:${lead.id}` },
+                            ],
+                        ],
+                    }
+                );
+                if (tgMsgId) {
+                    await prisma.outreachMessage.update({
+                        where: { id: message.id },
+                        data: { telegramMessageId: tgMsgId },
+                    });
+                }
+            }
+        }
+        drafted++;
+    }
+
+    return { checked: upcomingLeads.length, drafted };
 }
 
 export async function processDueAutopilotMessages(): Promise<{ checked: number; sent: number }> {
