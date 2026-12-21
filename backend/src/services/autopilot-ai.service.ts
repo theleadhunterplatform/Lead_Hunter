@@ -158,12 +158,27 @@ export async function draftOutreachMessage(params: {
             subject: String(parsed.subject || `quick question about ${params.leadHeadline}`).slice(0, 120),
             body,
         };
-    } catch {
-        const greeting = params.recipientName ? `Hi ${params.recipientName.split(' ')[0]},` : 'Hi,';
+    } catch (err: any) {
+        console.warn(`⚠️ [AutopilotAI] OpenRouter draft fallback for step ${params.step}:`, err?.message || err);
+        const firstName = params.recipientName?.trim().split(/\s+/)[0] || '';
+        const greeting = firstName ? `Hi ${firstName},` : 'Hi,';
+        const cleanHeadline = params.leadHeadline.replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, '').trim() || 'your project';
         const sig = params.senderSignature?.trim() || params.senderName?.trim() || '';
+        const tail = sig ? `\n\n${sig}` : '';
+
+        const fallbacks: Record<number, string> = {
+            0: `${greeting}\n\nSaw your post about "${cleanHeadline}". Still looking for a partner to handle this?\n\nHappy to share a quick thought on how we'd approach it if it's still open.${tail}`,
+            1: `${greeting}\n\nQuick follow-up on "${cleanHeadline}" — one thing that usually saves time here is locking scope and key milestones before design/dev kicks off.\n\nIf you're still comparing options, I can send over a 2-minute breakdown.${tail}`,
+            2: `${greeting}\n\nBumping this briefly in case it got buried — still exploring help for "${cleanHeadline}", or have you already found someone?${tail}`,
+            3: `${greeting}\n\nChecking in one more time on "${cleanHeadline}". Is this still on your radar for this month?${tail}`,
+            4: `${greeting}\n\nIf helpful, I can put together a short 2-step plan + rough timeline for "${cleanHeadline}" — no call needed.\n\nLet me know if you want me to send it over.${tail}`,
+            5: `${greeting}\n\nHope things are moving well! Just circling back on "${cleanHeadline}" in case priorities shifted and you're looking for support again.${tail}`,
+            6: `${greeting}\n\nI'll stop nudging after this — if "${cleanHeadline}" comes back up later, feel free to reply here anytime.${tail}`,
+        };
+
         return {
-            subject: `quick question about ${params.leadHeadline}`,
-            body: `${greeting}\n\nSaw your post about "${params.leadHeadline}". Still looking for someone to help with this?\n\nHappy to share a couple of quick ideas if it's still open.${sig ? `\n\n${sig}` : ''}`,
+            subject: `quick question about ${cleanHeadline}`.slice(0, 120),
+            body: fallbacks[params.step] || fallbacks[3],
         };
     }
 }
