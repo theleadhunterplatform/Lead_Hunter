@@ -27,5 +27,25 @@ export const initTelegramDripsCron = () => {
         }
     });
 
-    console.log(`✔ Telegram drips cron initialized: hourly (0 * * * *) -> ${FRONTEND_URL}/api/cron/subscription-check`);
+    // Staggered Telegram lead drop processor (every 2 minutes)
+    cron.schedule('*/2 * * * *', async () => {
+        const url = `${FRONTEND_URL}/api/cron/telegram-drops`;
+        try {
+            const headers: Record<string, string> = {};
+            if (CRON_SECRET) {
+                headers['Authorization'] = `Bearer ${CRON_SECRET}`;
+            }
+            const res = await fetch(url, { method: 'GET', headers });
+            if (res.ok) {
+                const json = (await res.json()) as { processed?: number; sent?: number };
+                if ((json.processed || 0) > 0) {
+                    console.log(`✔ [TelegramDrops] Processed ${json.processed} staggered lead drop(s), sent=${json.sent}`);
+                }
+            }
+        } catch (err: any) {
+            console.error('❌ [TelegramDrops] Failed:', err.message);
+        }
+    });
+
+    console.log(`✔ Telegram drips cron initialized: hourly (0 * * * *) -> ${FRONTEND_URL}/api/cron/subscription-check | drops every 2m`);
 };
