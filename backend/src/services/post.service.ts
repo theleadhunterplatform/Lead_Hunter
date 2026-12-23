@@ -82,6 +82,12 @@ function applySearchFilter(filter: any, rawSearch?: string) {
     const normalized = rawSearch.trim().replace(/\s+/g, ' ');
     if (!normalized) return;
 
+    const uuidMatch = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(normalized);
+    if (uuidMatch) {
+        filter.$or = [{ id: normalized }, { post_id: normalized }];
+        return;
+    }
+
     const words = normalized.split(' ').filter(Boolean).slice(0, 4);
     if (words.length <= 1) {
         filter.$or = buildWordSearchOr(normalized);
