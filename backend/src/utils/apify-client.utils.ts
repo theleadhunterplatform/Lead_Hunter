@@ -62,15 +62,9 @@ export async function updateApifyKeyBalance(activeKey: ApifyKeyRecord | null): P
             );
         }
     } catch (err: any) {
-        // Only mark inactive if Apify explicitly returns 401 (token revoked or account deleted)
+        // Only auto-delete if Apify explicitly returns 401 (token revoked or account deleted)
         if (err?.response?.status === 401 && keyId) {
-            await prisma.apifyKey.update({
-                where: { id: keyId },
-                data: {
-                    is_active: false,
-                    error_message: '401 Unauthorized / Invalid Token',
-                },
-            });
+            await handleRevokedApifyKey(keyId, true);
         }
         // Under ALL other conditions (timeouts, network drops, 429 rate limits, concurrency), DO NOT mark inactive!
     }
@@ -90,6 +84,7 @@ export async function syncAllApifyKeyBalances(): Promise<{
     let active = 0;
     let exhausted = 0;
     let reactivated = 0;
+    let revokedCount = 0;
 
     for (const key of keys) {
         try {
@@ -135,15 +130,67 @@ export async function syncAllApifyKeyBalances(): Promise<{
             }
         } catch (err: any) {
             if (err?.response?.status === 401) {
-                await prisma.apifyKey.update({
-                    where: { id: key.id },
-                    data: { is_active: false, error_message: '401 Unauthorized / Invalid Token' },
-                });
+                const removed = await handleRevokedApifyKey(key.id, false);
+                if (removed) revokedCount++;
             }
             // Under any other error, NEVER deactivate
         }
     }
+    if (revokedCount > 0) {
+        await renumberApifyKeys();
+    }
     return { active, exhausted, reactivated };
+}
+
+export async function renumberApifyKeys(): Promise<void> {
+    const remaining = await prisma.apifyKey.findMany({
+        where: { is_deleted: false },
+        orderBy: { created_at: 'asc' },
+        select: { id: true, label: true },
+    });
+    for (let i = 0; i < remaining.length; i++) {
+        const expected = `t${i + 1}`;
+        if (remaining[i].label !== expected) {
+            await prisma.apifyKey.update({
+                where: { id: remaining[i].id },
+                data: { label: expected },
+            });
+        }
+    }
+}
+
+export async function handleRevokedApifyKey(keyId: string, renumberNow = true): Promise<boolean> {
+    const existing = await prisma.apifyKey.findUnique({
+        where: { id: keyId },
+        select: { id: true, label: true, is_deleted: true },
+    });
+    if (!existing || existing.is_deleted) return false;
+
+    const label = existing.label || keyId.slice(0, 8);
+    await prisma.apifyKey.update({
+        where: { id: keyId },
+        data: {
+            is_deleted: true,
+            deleted_at: new Date(),
+            is_active: false,
+            error_message: '401 Unauthorized / Invalid Token',
+        },
+    });
+
+    const setting = await prisma.setting.findUnique({ where: { key: 'apify_revoked_log' } });
+    const prev = Array.isArray(setting?.value) ? (setting!.value as Array<{ label: string; revokedAt: string }>) : [];
+    const next = [...prev, { label, revokedAt: new Date().toISOString() }].slice(-30);
+    await prisma.setting.upsert({
+        where: { key: 'apify_revoked_log' },
+        create: { key: 'apify_revoked_log', value: next, description: 'Recently revoked & auto-deleted Apify tokens' },
+        update: { value: next },
+    });
+
+    if (renumberNow) {
+        await renumberApifyKeys();
+    }
+    console.log(`🗑️ [ApifyRevoked] Auto-deleted revoked token ${label} and queued renumbering.`);
+    return true;
 }
 
 export async function recordApifyCommentUsage(activeKey: ApifyKeyRecord | null, commentCount: number): Promise<void> {

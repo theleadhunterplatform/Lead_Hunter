@@ -1,4 +1,5 @@
 import express from 'express';
+import prisma from '../lib/prisma';
 import {
     getApifyKeys,
     getApifyKey,
@@ -53,6 +54,20 @@ router.use(authorize('scraping:manage')); // Only users with scraping:manage can
  *       201:
  *         description: Key added
  */
+router.route('/revoked-log')
+    .get(async (_req, res) => {
+        const s = await prisma.setting.findUnique({ where: { key: 'apify_revoked_log' } });
+        res.json({ success: true, data: Array.isArray(s?.value) ? s!.value : [] });
+    })
+    .delete(async (_req, res) => {
+        await prisma.setting.upsert({
+            where: { key: 'apify_revoked_log' },
+            create: { key: 'apify_revoked_log', value: [], description: 'Recently revoked & auto-deleted Apify tokens' },
+            update: { value: [] },
+        });
+        res.json({ success: true, data: [] });
+    });
+
 router.route('/')
     .get(getApifyKeys)
     .post(validate(createApifyKeySchema), addApifyKey);
