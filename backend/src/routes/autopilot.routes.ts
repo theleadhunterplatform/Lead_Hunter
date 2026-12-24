@@ -14,6 +14,7 @@ import {
     getOrCreateAutopilotConfig,
     pollAutopilotReplies,
     processDueAutopilotMessages,
+    regenerateOutreachMessage,
     runAutopilotSweep,
     sendAutopilotEodReports,
     skipOutreachLead,
@@ -209,6 +210,17 @@ router.get('/leads', async (req: Request, res: Response) => {
         return res.json({ success: true, data: { leads, stats } });
     } catch (err: any) {
         return res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+router.post('/messages/:messageId/regenerate', async (req: Request, res: Response) => {
+    try {
+        const userId = resolveUserId(req);
+        if (!userId) return res.status(400).json({ success: false, error: 'Missing userId' });
+        const updated = await regenerateOutreachMessage(userId, String(req.params.messageId));
+        return res.json({ success: true, data: updated });
+    } catch (err: any) {
+        return res.status(400).json({ success: false, error: err.message });
     }
 });
 

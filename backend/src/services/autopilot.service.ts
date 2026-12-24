@@ -185,6 +185,55 @@ export async function enrollLeadForAutopilot(params: {
     return { outreachLeadId: outreachLead.id, status: outreachLead.status };
 }
 
+export async function regenerateOutreachMessage(userId: string, messageId: string) {
+    const msg = await prisma.outreachMessage.findFirst({
+        where: { id: messageId, userId },
+        include: { outreachLead: true },
+    });
+    if (!msg) throw new Error('Message not found');
+    if (msg.status === 'sent' || msg.direction !== 'outbound') {
+        throw new Error('Only unsent outbound drafts can be regenerated');
+    }
+
+    const cfg = await getOrCreateAutopilotConfig(userId);
+    const post = await prisma.leadPost.findUnique({
+        where: { id: msg.outreachLead.leadPostId },
+        select: { content: true, title: true },
+    }).catch(() => null);
+
+    const fresh = await draftOutreachMessage({
+        userId,
+        step: msg.step,
+        leadHeadline: msg.outreachLead.headline || post?.title || 'your project',
+        leadContent: post?.content || msg.outreachLead.projectSummary || '',
+        recipientName: msg.outreachLead.recipientName,
+        senderName: cfg.senderName,
+        senderSignature: cfg.senderSignature,
+        styleProfile: cfg.styleProfile,
+    });
+
+    const baseSubject = (msg.outreachLead.subject || fresh.subject || '').replace(/^(re:\s*)+/i, '').trim();
+    const subject = msg.step > 0 ? `Re: ${baseSubject}` : baseSubject;
+
+    const updated = await prisma.outreachMessage.update({
+        where: { id: msg.id },
+        data: {
+            subject,
+            body: fresh.body,
+            aiOriginalBody: fresh.body,
+            userEdited: false,
+            status: 'draft',
+        },
+    });
+
+    await prisma.outreachLead.update({
+        where: { id: msg.outreachLeadId },
+        data: { status: 'pending_approval', nextSendAt: null },
+    });
+
+    return updated;
+}
+
 export async function approveOutreachMessage(params: {
     userId: string;
     messageId: string;
