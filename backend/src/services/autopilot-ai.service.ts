@@ -1,4 +1,5 @@
 import prisma from '../lib/prisma';
+import { chatWithOllama, getUserPastEmailContext, retrievePlaybookChunks } from './playbook-ai.service';
 
 const OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions';
 
@@ -59,10 +60,18 @@ export function matchesUserNiche(text: string, includeKeywords: string[], exclud
     });
 }
 
-async function callOpenRouter(prompt: string, system: string): Promise<string> {
+async function callLLM(prompt: string, system: string, jsonMode = true): Promise<string> {
+    // 1. Try local Playbook AI (Ollama) first ($0 API cost)
+    try {
+        return await chatWithOllama(prompt, system, jsonMode);
+    } catch (ollamaErr: any) {
+        console.warn(`⚠️ [PlaybookAI] Ollama unavailable (${ollamaErr?.message || ollamaErr}), falling back to OpenRouter.`);
+    }
+
+    // 2. Fallback to OpenRouter if configured
     const apiKey = process.env.OPEN_ROUTER_API || process.env.OPENROUTER_API_KEY || '';
     if (!apiKey) {
-        throw new Error('OPEN_ROUTER_API is not configured');
+        throw new Error('Both Ollama and OPEN_ROUTER_API are unavailable');
     }
     const model = process.env.AUTOPILOT_AI_MODEL || process.env.OPEN_ROUTER_INTEL_MODEL || 'google/gemini-2.0-flash-001';
     const res = await fetch(OPENROUTER_URL, {
@@ -96,9 +105,10 @@ export async function analyzeLeadForOutreach(content: string): Promise<{
     wants: string;
 }> {
     try {
-        const raw = await callOpenRouter(
+        const raw = await callLLM(
             `Analyze this client lead post and return strict JSON with keys "headline" (max 8 words), "project" (1 sentence), "wants" (1 sentence).\n\nPost:\n${content.slice(0, 2000)}`,
-            'You extract concise buyer requirements as strict JSON only.'
+            'You extract concise buyer requirements as strict JSON only.',
+            true
         );
         const jsonStr = raw.replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
         const parsed = JSON.parse(jsonStr);
@@ -117,6 +127,7 @@ export async function analyzeLeadForOutreach(content: string): Promise<{
 }
 
 export async function draftOutreachMessage(params: {
+    userId?: string | null;
     step: number;
     leadHeadline: string;
     leadContent: string;
@@ -126,6 +137,20 @@ export async function draftOutreachMessage(params: {
     styleProfile?: string | null;
 }): Promise<{ subject: string; body: string }> {
     const instruction = STEP_INSTRUCTIONS[params.step] || STEP_INSTRUCTIONS[3];
+    const [ragChunks, pastEmails] = await Promise.all([
+        retrievePlaybookChunks(`Step ${params.step}: ${instruction}\nLead: ${params.leadHeadline}`, 3),
+        getUserPastEmailContext(params.userId),
+    ]);
+
+    const playbookNote =
+        ragChunks.length > 0
+            ? `\n\nApply these exact sales playbook principles:\n${ragChunks.map((c) => `- [${c.source}] ${c.text}`).join('\n')}`
+            : '';
+
+    const pastNote = pastEmails
+        ? `\n\nLearn from the sender's past sent & replied emails:\n${pastEmails}`
+        : '';
+
     const styleNote = params.styleProfile
         ? `\n\nMatch the sender's personal writing style:\n${params.styleProfile}`
         : '\n\nTone: warm, concise, plain-text human email. No fluff, no buzzwords, no "I hope this email finds you well".';
@@ -137,16 +162,19 @@ export async function draftOutreachMessage(params: {
         params.senderName ? `Sender name: ${params.senderName}` : '',
         `Lead headline: ${params.leadHeadline}`,
         `Lead post:\n${params.leadContent.slice(0, 1800)}`,
+        playbookNote,
+        pastNote,
         styleNote,
-        `\nReturn strict JSON with keys "subject" (short, natural, lowercase-friendly) and "body" (plain text only, no markdown).`,
+        `\nReturn strict JSON with keys "subject" (short, natural, no emojis) and "body" (plain text only, no markdown).`,
     ]
         .filter(Boolean)
         .join('\n');
 
     try {
-        const raw = await callOpenRouter(
+        const raw = await callLLM(
             prompt,
-            'You are a top B2B outbound copywriter writing short, high-reply plain-text emails. Return strict JSON only.'
+            'You are Playbook AI, a top B2B outbound copywriter writing short, high-reply plain-text emails. Return strict JSON only.',
+            true
         );
         const jsonStr = raw.replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
         const parsed = JSON.parse(jsonStr);
@@ -193,9 +221,10 @@ export async function maybeRefreshStyleProfile(userId: string): Promise<string |
 
     const sampleText = examples.map((e, i) => `Example ${i + 1} (${e.source}):\n${e.body}`).join('\n\n---\n\n');
     try {
-        const profile = await callOpenRouter(
+        const profile = await callLLM(
             `Summarize this sender's writing style in 4-5 short bullet points (tone, length, phrasing, greetings, sign-off) so future emails sound exactly like them:\n\n${sampleText}`,
-            'You analyze writing tone concisely.'
+            'You analyze writing tone concisely.',
+            false
         );
         if (profile) {
             await prisma.outreachConfig.updateMany({

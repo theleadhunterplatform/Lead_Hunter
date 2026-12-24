@@ -118,6 +118,7 @@ export async function enrollLeadForAutopilot(params: {
 
     const analysis = await analyzeLeadForOutreach(rawContent || rawTitle);
     const draft = await draftOutreachMessage({
+        userId: params.userId,
         step: 0,
         leadHeadline: analysis.headline,
         leadContent: rawContent || rawTitle,
@@ -396,6 +397,7 @@ export async function draftUpcomingAutopilotMessages(): Promise<{ checked: numbe
         }).catch(() => null);
 
         const nextDraft = await draftOutreachMessage({
+            userId: lead.userId,
             step: lead.currentStep,
             leadHeadline: lead.headline || post?.title || 'your project',
             leadContent: post?.content || '',
