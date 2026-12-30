@@ -57,6 +57,56 @@ function pendingReviewResult(intent: IntentClassification, note: string): Qualif
     };
 }
 
+/** Detects course, bootcamp, coaching, and batch promo ads (never real buyer leads). */
+const STRONG_TRAINING_AD_PATTERNS: RegExp[] = [
+    /\btraining institute\b/i,
+    /\btraining program\b/i,
+    /\bsoftware training\b/i,
+    /\blive online training\b/i,
+    /\bclassroom training\b/i,
+    /\bnext batch starts?\b/i,
+    /\bnew batch start(s|ing)\b/i,
+    /\bupcoming batch\b/i,
+    /\bbecome a certified\b/i,
+    /\bjoin our .{0,40}\b(training|course|bootcamp|program)\b/i,
+    /\bcertification course\b/i,
+    /\blifetime (session )?recording\b/i,
+    /\bmock interviews?\b/i,
+    /\bresume preparation\b/i,
+    /\b(100%\s+)?placement assistance\b/i,
+    /\benroll now\b/i,
+    /\blimited seats?\b/i,
+    /\bfree (webinar|masterclass|workshop|demo class)\b/i,
+];
+
+const WEAK_PROMO_AD_PATTERNS: RegExp[] = [
+    /\bwho can join\b/i,
+    /\bcall\s*\/\s*whatsapp\b/i,
+    /\bfreshers looking to\b/i,
+    /\bcareer transition\b/i,
+    /\bupgrade (their|your) skills\b/i,
+    /\bindustry-oriented\b/i,
+    /\bpractical learning\b/i,
+    /\breal-world .{0,30}projects?\b/i,
+    /\bhands-on projects?\b/i,
+    /\bmaster the most in-demand\b/i,
+];
+
+function isTrainingOrCourseAd(content: string): string | null {
+    const strongHit = STRONG_TRAINING_AD_PATTERNS.find((re) => re.test(content));
+    if (strongHit) {
+        return 'course / training / batch promo ad';
+    }
+    if (isBuyerSeekingContractorPartnerAgency(content) || hasFreelanceProjectBuyerContext(content)) {
+        return null;
+    }
+    const weakHits = WEAK_PROMO_AD_PATTERNS.filter((re) => re.test(content)).length;
+    if (weakHits >= 2) {
+        return `promo / coaching ad (${weakHits} signals)`;
+    }
+    return null;
+}
+
 /** Employment-only and clear seller posts — never overridden by the learned model. */
 function isHardIrrelevant(intent: IntentClassification, content?: string): boolean {
     if (content && (isBuyerSeekingContractorPartnerAgency(content) || hasFreelanceProjectBuyerContext(content))) {
@@ -173,6 +223,18 @@ export async function qualifyPostContent(content: string, platform = 'linkedin')
             confidence: 0,
             method: 'intent-rules',
             reasons: ['empty content'],
+        };
+    }
+
+    const adReason = isTrainingOrCourseAd(content);
+    if (adReason) {
+        return {
+            status: 'irrelevant',
+            label: 'IRRELEVANT',
+            confidence: 95,
+            reasons: [adReason],
+            method: 'intent-rules',
+            reason: `IRRELEVANT (95%): ${adReason}`,
         };
     }
 
