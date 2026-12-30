@@ -2,9 +2,17 @@ import Keyword from '../models/keyword.model';
 import ErrorResponse from '../utils/error-response.utils';
 import { normalizeKeywordInput } from '../utils/keyword-phrases.utils';
 import prisma from '../lib/prisma';
+import { getAllPacingStates, getDefaultPacingState } from './smart-pacing.service';
 
 export const getAllKeywords = async () => {
-    return await Keyword.find({ is_deleted: false }, { sort: { created_at: -1 } });
+    const [keywords, pacingMap] = await Promise.all([
+        Keyword.find({ is_deleted: false }, { sort: { created_at: -1 } }),
+        getAllPacingStates(),
+    ]);
+    return keywords.map((kw: any) => ({
+        ...kw,
+        pacing: pacingMap[`keyword:${kw._id || kw.id}`] || getDefaultPacingState(),
+    }));
 };
 
 export const getKeywordById = async (id: string) => {

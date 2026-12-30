@@ -2,6 +2,7 @@ import Keyword from '../models/keyword.model';
 import prisma from '../lib/prisma';
 import { scraperQueue } from '../queues';
 import { checkAutomationQuietHours } from '../utils/quiet-hours.utils';
+import { getAllPacingStates, isPacingDue } from './smart-pacing.service';
 
 /** Enqueue keyword + watchlist scrape jobs (used by cron and automation toggle). */
 export async function runScraperProducerJob(options?: { force?: boolean }): Promise<{ keywords: number; targets: number }> {
@@ -13,7 +14,9 @@ export async function runScraperProducerJob(options?: { force?: boolean }): Prom
         }
     }
 
-    console.log('📡 [KeywordScrape] Auto-scrape producer started — uses each keyword\'s enabled platforms');
+    console.log('📡 [KeywordScrape] Auto-scrape producer started — uses Smart Target Pacing');
+
+    const pacingMap = options?.force ? {} : await getAllPacingStates();
 
     const activeKeywords = await Keyword.find({
         is_active: true,
@@ -23,9 +26,16 @@ export async function runScraperProducerJob(options?: { force?: boolean }): Prom
     if (activeKeywords.length === 0) {
         console.log('[KeywordScrape] No active keywords found.');
     } else {
-        console.log(`📡 [KeywordScrape] Found ${activeKeywords.length} active keyword(s). Enqueueing jobs...`);
+        console.log(`📡 [KeywordScrape] Found ${activeKeywords.length} active keyword(s). Enqueueing due jobs...`);
 
         for (const kw of activeKeywords) {
+            const pKey = `keyword:${kw._id}`;
+            if (!options?.force && !isPacingDue(pKey, pacingMap)) {
+                const st = pacingMap[pKey];
+                console.log(`  ⏭ [SmartTargetPacing] Skip keyword "${kw.text}" (${st?.tier} · next ${st?.next_run_at})`);
+                continue;
+            }
+
             const platforms = kw.platforms?.length ? kw.platforms : ['linkedin'];
             console.log(`  · "${kw.text}" → platforms: [${platforms.join(', ')}]`);
 
@@ -65,6 +75,13 @@ export async function runScraperProducerJob(options?: { force?: boolean }): Prom
         );
 
         for (const target of activeTargets) {
+            const pKey = `target:${target.id}`;
+            if (!options?.force && !isPacingDue(pKey, pacingMap)) {
+                const st = pacingMap[pKey];
+                console.log(`  ⏭ [SmartTargetPacing] Skip target "${target.name}" (${st?.tier} · next ${st?.next_run_at})`);
+                continue;
+            }
+
             const cycleSlot = Math.floor(Date.now() / (25 * 60 * 1000));
             const jobId = `scrape-target-${target.id}-${cycleSlot}`;
 

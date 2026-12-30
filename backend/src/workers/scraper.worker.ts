@@ -3,6 +3,8 @@ import { createWorkerOptions } from '../queues/worker-options';
 import { ScraperService } from '../services/scraper.service';
 import { TargetScraperService } from '../services/target-scraper.service';
 import { checkAutomationQuietHours } from '../utils/quiet-hours.utils';
+import { recordPacingResult } from '../services/smart-pacing.service';
+import prisma from '../lib/prisma';
 
 export const scraperWorker = new Worker(
     'scraper-queue',
@@ -22,13 +24,23 @@ export const scraperWorker = new Worker(
         try {
             if (type === 'target' || targetId) {
                 console.log(`👷 [WatchlistScrape] Job ${job.id}: LinkedIn target ${targetId}`);
-                await TargetScraperService.scrapeTargetProfile(targetId, { force: isManual });
+                const res = await TargetScraperService.scrapeTargetProfile(targetId, { force: isManual });
+                if (!res?.deferred && !res?.paused) {
+                    const st = await recordPacingResult(`target:${targetId}`, res?.saved ?? 0);
+                    console.log(`⏱ [SmartTargetPacing] target:${targetId} saved=${res?.saved ?? 0} → ${st.tier} (${st.interval_label})`);
+                }
             } else {
+                const startedAt = new Date();
                 const label = keywordText ? `"${keywordText}"` : keywordId;
                 console.log(
                     `👷 [KeywordScrape] Job ${job.id}: platform=${platform} keyword=${label} (${keywordId})`
                 );
                 await ScraperService.scrapeKeyword(keywordId, platform, { force: isManual });
+                const savedCount = await prisma.leadPost
+                    .count({ where: { keyword_id: keywordId, created_at: { gte: startedAt } } })
+                    .catch(() => 0);
+                const st = await recordPacingResult(`keyword:${keywordId}`, savedCount);
+                console.log(`⏱ [SmartTargetPacing] keyword:${keywordId} saved=${savedCount} → ${st.tier} (${st.interval_label})`);
             }
             console.log(`✅ [ScraperWorker] Job ${job.id} completed (platform=${platform || 'watchlist'}).`);
         } catch (error: any) {

@@ -29,18 +29,26 @@ async function withSyncedUsage(targets: any[]) {
     }));
 }
 
+import { getAllPacingStates, getDefaultPacingState } from './smart-pacing.service';
+
 export const getAllTargets = async (query?: { active?: string }) => {
     const where: any = {};
     if (query?.active === 'true') where.is_active = true;
     if (query?.active === 'false') where.is_active = false;
 
-    const targets = await prisma.sourceProfile.findMany({
-        where,
-        orderBy: { created_at: 'desc' },
-    });
+    const [targets, pacingMap] = await Promise.all([
+        prisma.sourceProfile.findMany({
+            where,
+            orderBy: { created_at: 'desc' },
+        }),
+        getAllPacingStates(),
+    ]);
 
     const synced = await withSyncedUsage(targets);
-    return toApiDocs(synced as any[]);
+    return toApiDocs(synced as any[]).map((t: any) => ({
+        ...t,
+        pacing: pacingMap[`target:${t._id || t.id}`] || getDefaultPacingState(),
+    }));
 };
 
 export const getTargetById = async (id: string) => {
